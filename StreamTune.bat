@@ -9,7 +9,7 @@ if not exist ".venv\Scripts\python.exe" (
     if errorlevel 1 (
         echo.
         echo Could not create the virtual environment.
-        echo Make sure Python 3.10 or newer is installed and available on PATH.
+        echo Make sure Python 3.11 or newer is installed and available on PATH.
         pause
         exit /b 1
     )
