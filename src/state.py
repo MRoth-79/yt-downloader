@@ -9,9 +9,11 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Iterable, Mapping, MutableMapping
 
+import destinations
 import downloader as dl
+import settings
 
-PERSISTED_KEYS = ("queue", "item_state", "results", "saved_items")
+PERSISTED_KEYS = ("queue", "item_state", "results", "saved_items", "saved_items_version")
 
 
 def digest(url: str) -> str:
@@ -68,7 +70,9 @@ def default_state() -> dict:
         "clear_draft": False,
         "save_folder_name": "",
         "saved_items": {},
-        "last_saved_dir": "",
+        "saved_items_version": destinations.HISTORY_VERSION,
+        "folder_save_report": None,
+        "destination_settings_notice": "",
         "ytdlp_job": None,
         "toasts": [],
     }
@@ -121,8 +125,13 @@ def restore_session(data: Mapping) -> dict:
         if status == dl.STATUS_PROCESSING or (status == dl.STATUS_COMPLETED and url not in restored_urls):
             item_state[url] = {**state, "status": dl.STATUS_PENDING, "options": None}
 
-    saved_items = data.get("saved_items") if isinstance(data.get("saved_items"), dict) else {}
-    return {"queue": queue, "item_state": item_state, "results": results, "saved_items": saved_items}
+    return {
+        "queue": queue,
+        "item_state": item_state,
+        "results": results,
+        "saved_items": destinations.migrate_history(data),
+        "saved_items_version": destinations.HISTORY_VERSION,
+    }
 
 
 def init_session_state(session: MutableMapping) -> None:
@@ -130,6 +139,11 @@ def init_session_state(session: MutableMapping) -> None:
     for key, value in default_state().items():
         if key not in session:
             session[key] = value
+    if "destination_settings" not in session:
+        preferences, notice = settings.load()
+        session["destination_settings"] = preferences
+        session["destination_base"] = preferences.default_destination
+        session["destination_settings_notice"] = notice
     if not session.get("restored"):
         for key, value in restore_session(dl.load_state()).items():
             session[key] = value
@@ -141,6 +155,6 @@ def session_snapshot(session: Mapping) -> dict:
     return {key: session[key] for key in PERSISTED_KEYS}
 
 
-def persist_session(session: Mapping) -> None:
+def persist_session(session: Mapping) -> bool:
     """Save the queue and finished downloads so a refresh or restart does not lose them."""
-    dl.save_state(session_snapshot(session))
+    return dl.save_state(session_snapshot(session))

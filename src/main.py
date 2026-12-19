@@ -4,6 +4,7 @@ from pathlib import Path
 import streamlit as st
 from yt_dlp.version import __version__ as YTDLP_VERSION
 
+import destination_ui
 import downloader as dl
 import limits
 import state as app_state
@@ -133,27 +134,6 @@ def read_result_path(item: dict) -> Path:
 
 def result_entries(items: list[dict]) -> list[tuple[str, Path]]:
     return [(item["filename"], read_result_path(item)) for item in items]
-
-
-def save_results_to_folder():
-    try:
-        key = dl.clean_folder_name(st.session_state.save_folder_name)
-    except ValueError as exc:
-        st.toast(str(exc), icon=":material/error:")
-        return
-    already_saved = set(st.session_state.saved_items.get(key, []))
-    new_items = [item for item in st.session_state.results if item["path"] not in already_saved]
-    if not new_items:
-        st.toast("Every finished file is already in this folder.", icon=":material/info:")
-        return
-    try:
-        target = dl.save_to_folder(result_entries(new_items), key)
-    except (ValueError, OSError) as exc:
-        st.toast(f"Could not save the files: {exc}", icon=":material/error:")
-        return
-    st.session_state.saved_items[key] = sorted(already_saved | {item["path"] for item in new_items})
-    st.session_state.last_saved_dir = str(target)
-    st.toast(f"Saved {len(new_items)} new file(s).", icon=":material/check_circle:")
 
 
 # ----------------------------------------------------------------------
@@ -461,36 +441,7 @@ render_queue(queue_slot, format_type, quality, show_actions=True)
 
 if st.session_state.results:
     st.markdown('<h2 class="section-title">Downloads</h2>', unsafe_allow_html=True)
-    with st.container(border=True, key="save_card"):
-        st.text_input(
-            "Save to folder",
-            key="save_folder_name",
-            placeholder="e.g. Road trip mix",
-            help=f"Creates this folder in {dl.SAVE_ROOT} and saves every finished file into it.",
-        )
-        st.button(
-            "Save all to folder",
-            type="secondary",
-            width="stretch",
-            on_click=save_results_to_folder,
-            icon=":material/create_new_folder:",
-            key="save_to_folder",
-        )
-        if st.session_state.last_saved_dir:
-            st.caption(f"Saved to {st.session_state.last_saved_dir}")
-    # The data callable runs only when the user clicks, so files are not read on every rerun.
-    for item in st.session_state.results:
-        st.download_button(
-            label=f"Download {item['filename']}",
-            data=lambda result=item: read_result_path(result).read_bytes(),
-            file_name=item["filename"],
-            mime=item["mime"],
-            key=f"saved_dl_{app_state.digest(item['url'])}",
-            icon=":material/download:",
-            type="secondary",
-            width="stretch",
-            on_click="ignore",
-        )
+    destination_ui.render(st.session_state.results, read_result_path)
 
 if len(st.session_state.results) > 1:
     st.space("small")

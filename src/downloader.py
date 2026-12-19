@@ -455,33 +455,19 @@ def clean_folder_name(raw: str | None) -> str:
     return name
 
 
-def _free_name(directory: Path, name: str) -> str:
-    """Return ``name`` or ``name_1``, ``name_2`` ... so nothing already in ``directory`` is overwritten."""
-    stem, ext = os.path.splitext(name)
-    candidate = name
-    counter = 1
-    while (directory / candidate).exists():
-        candidate = f"{stem}_{counter}{ext}"
-        counter += 1
-    return candidate
-
-
 def save_to_folder(
     entries: list[tuple[str, Path]],
     folder_name: str | None,
     root: Path | None = None,
 ) -> Path:
-    """Copy the given (file name, file path) pairs into ``root/folder_name`` and return that folder.
+    """Copy files to a named subfolder (the original save-to-folder interface)."""
+    from destinations import copy_to_destination, resolve_destination
 
-    The folder is created if needed. Existing files are never overwritten.
-    """
     if not entries:
         raise ValueError("There are no finished downloads to save yet.")
-    target = (root or SAVE_ROOT) / clean_folder_name(folder_name)
-    target.mkdir(parents=True, exist_ok=True)
-    names = unique_names([name for name, _ in entries])
-    for name, (_, source) in zip(names, entries, strict=True):
-        shutil.copy2(source, target / _free_name(target, name))
+    target = resolve_destination(str(root or SAVE_ROOT), clean_folder_name(folder_name))
+    for name, source in entries:
+        copy_to_destination(source, name, target)
     return target
 
 
@@ -578,20 +564,21 @@ def load_state() -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def save_state(data: dict) -> None:
-    """Write the session state atomically. Failing to save is not fatal, so errors are ignored."""
+def save_state(data: dict) -> bool:
+    """Write the session state atomically; return whether it was written."""
     temp = None
     try:
         WORK_DIR.mkdir(parents=True, exist_ok=True)
         root = _work_root()
         if root is None:
-            return
+            return False
         with tempfile.NamedTemporaryFile(mode="w", dir=root, encoding="utf-8", delete=False) as file:
             temp = Path(file.name)
             json.dump(data, file, ensure_ascii=False)
         os.replace(temp, root / STATE_FILE.name)
+        return True
     except OSError:
-        pass
+        return False
     finally:
         if temp is not None:
             remove_file(temp)
