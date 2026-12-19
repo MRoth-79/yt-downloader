@@ -387,3 +387,59 @@ def test_ytdlp_update_message_uses_last_line(tmp_path):
     log.write_text("Collecting yt-dlp\n\nSuccessfully installed yt-dlp-2026.1\n", encoding="utf-8")
     assert dl.ytdlp_update_message(log) == "Successfully installed yt-dlp-2026.1"
     assert dl.ytdlp_update_message(tmp_path / "missing.txt") == "No output from pip."
+
+
+def _symlink(link, target, *, is_dir=False):
+    try:
+        link.symlink_to(target, target_is_directory=is_dir)
+    except (OSError, NotImplementedError):
+        pytest.skip("Creating symlinks is unavailable on this host")
+
+
+def test_result_path_and_cleanup_refuse_redirected_jobs(tmp_path, monkeypatch):
+    root = tmp_path / "work"
+    job = root / "job_valid"
+    job.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    media = outside / "item.mp3"
+    media.write_bytes(b"unrelated")
+    monkeypatch.setattr(dl, "WORK_DIR", root)
+    _symlink(job / "item.mp3", media)
+    _symlink(root / "job_link", outside, is_dir=True)
+
+    assert dl.result_path(str(job / "item.mp3"), str(job)) is None
+    assert dl.result_path(str(root / "job_link" / "item.mp3"), str(root / "job_link")) is None
+    assert dl.result_path(str(media), str(outside)) is None
+    dl.discard_workdir(outside)
+    dl.discard_workdir(root / "job_link")
+    dl.discard_workdir(job)
+    assert not job.exists()
+    assert media.read_bytes() == b"unrelated"
+
+
+def test_cleanup_refuses_a_redirected_work_root(tmp_path, monkeypatch):
+    real_root = tmp_path / "unrelated"
+    job = real_root / "job_keep"
+    job.mkdir(parents=True)
+    alias = tmp_path / "work"
+    _symlink(alias, real_root, is_dir=True)
+    monkeypatch.setattr(dl, "WORK_DIR", alias)
+    assert dl.cleanup_old_jobs(max_age_hours=-1) == 0
+    dl.discard_workdir(alias / job.name)
+    assert job.is_dir()
+
+
+def test_load_state_ignores_a_redirected_session_file(tmp_path, monkeypatch):
+    outside = tmp_path / "unrelated.json"
+    outside.write_text('{"not": "session data"}', encoding="utf-8")
+    work = tmp_path / "work"
+    work.mkdir()
+    session = work / "session.json"
+    _symlink(session, outside)
+    monkeypatch.setattr(dl, "WORK_DIR", work)
+    monkeypatch.setattr(dl, "STATE_FILE", session)
+    assert dl.load_state() == {}
+    dl.save_state({"queue": []})
+    assert dl.load_state() == {"queue": []}
+    assert outside.read_text(encoding="utf-8") == '{"not": "session data"}'
