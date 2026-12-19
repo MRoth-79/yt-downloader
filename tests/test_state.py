@@ -137,7 +137,7 @@ def test_restore_session_keeps_only_owned_results_and_resets_missing_items(tmp_p
 
 
 def test_restore_session_handles_empty_or_wrongly_typed_data():
-    expected = {"queue": [], "item_state": {}, "results": [], "saved_items": {}}
+    expected = {"queue": [], "item_state": {}, "results": [], "saved_items": {}, "saved_items_version": 2}
     assert state.restore_session({}) == expected
     assert state.restore_session({"item_state": [], "saved_items": "x", "queue": None}) == expected
     assert state.restore_session({"queue": 123, "results": 456}) == expected
