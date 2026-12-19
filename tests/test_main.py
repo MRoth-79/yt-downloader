@@ -101,3 +101,53 @@ def test_add_url_single_video_behaviour_is_unchanged(app, monkeypatch):
 
     assert app.session_state["queue"] == [url]
     assert _toasts(app) == ["That link is already in the queue."]
+
+
+def test_missing_result_is_retryable_and_new_result_can_be_saved(tmp_path, monkeypatch):
+    work_root = tmp_path / "work"
+    save_root = tmp_path / "saved"
+    unrelated = tmp_path / "unrelated"
+    unrelated.mkdir()
+    original = unrelated / "item.mp3"
+    original.write_bytes(b"unrelated")
+    monkeypatch.setattr(dl, "WORK_DIR", work_root)
+    monkeypatch.setattr(dl, "STATE_FILE", work_root / "session.json")
+    monkeypatch.setattr(dl, "SAVE_ROOT", save_root)
+    monkeypatch.setattr(dl, "ensure_ffmpeg", lambda: str(tmp_path))
+    url = ENTRY_URLS[0]
+    dl.save_state(
+        {
+            "queue": [url],
+            "item_state": {url: {"title": "Track", "status": "completed", "options": ["MP3", "192"]}},
+            "results": [{"url": url, "path": str(original), "workdir": str(unrelated)}],
+        }
+    )
+    new_job = work_root / "job_retry"
+
+    def fake_download(url, fmt, quality, on_progress):
+        new_job.mkdir()
+        path = new_job / "item.mp3"
+        path.write_bytes(b"new")
+        return dl.Download(url, "Track", "Track.mp3", path, "audio/mpeg", new_job)
+
+    monkeypatch.setattr(dl, "download", fake_download)
+    app = AppTest.from_file(str(MAIN), default_timeout=30).run()
+    assert not app.exception
+    assert app.session_state["results"] == []
+    assert app.session_state["item_state"][url]["status"] == dl.STATUS_PENDING
+
+    app.button(key="start_conversion").click().run()
+    assert not app.exception
+    assert app.session_state["item_state"][url]["status"] == dl.STATUS_COMPLETED
+    app.text_input(key="save_folder_name").input("Mix").run()
+    app.button(key="save_to_folder").click().run()
+    assert not app.exception
+    saved = save_root / "Mix" / "Track.mp3"
+    assert saved.read_bytes() == b"new"
+
+    remove_button = next(button for button in app.button if button.label == "Remove")
+    remove_button.click().run()
+    assert not app.exception
+    assert not new_job.exists()
+    assert saved.read_bytes() == b"new"
+    assert original.read_bytes() == b"unrelated"

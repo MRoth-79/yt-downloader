@@ -12,7 +12,14 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.11", "3.12"]
+        include:
+          - os: windows-latest
+            python: "3.12"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -20,7 +27,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: requirements*.txt
 
@@ -44,4 +51,5 @@ jobs:
 
       - name: Coverage summary
         if: always()
+        shell: bash
         run: python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"

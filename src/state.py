@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable, Mapping, MutableMapping
-from pathlib import Path
 
 import downloader as dl
 
@@ -76,29 +75,52 @@ def default_state() -> dict:
 
 
 def restore_session(data: Mapping) -> dict:
-    """Rebuild the queue and finished downloads from data saved by an earlier run.
-
-    Items that were still processing go back to pending, malformed or duplicate entries are
-    dropped, and results whose files no longer exist are dropped.
-    """
+    """Rebuild the queue and keep only results belonging to a valid StreamTune job."""
     saved_states = data.get("item_state") if isinstance(data.get("item_state"), dict) else {}
+    raw_queue = data.get("queue")
     queue: list[str] = []
     item_state: dict = {}
-    for url in data.get("queue") or []:
-        if not isinstance(url, str) or url in queue:
+    for url in raw_queue if isinstance(raw_queue, list) else []:
+        if not isinstance(url, str) or url in item_state:
             continue
         state = saved_states.get(url)
         if not isinstance(state, dict):
             continue
-        if state.get("status") == dl.STATUS_PROCESSING:
-            state = {**state, "status": dl.STATUS_PENDING}
         queue.append(url)
         item_state[url] = state
-    results = [
-        item
-        for item in data.get("results") or []
-        if isinstance(item, dict) and Path(str(item.get("path", ""))).is_file()
-    ]
+
+    raw_results = data.get("results")
+    results: list[dict] = []
+    restored_urls: set[str] = set()
+    for item in raw_results if isinstance(raw_results, list) else []:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        if not isinstance(url, str) or url not in item_state or url in restored_urls:
+            continue
+        path = dl.result_path(item.get("path"), item.get("workdir"))
+        if path is None:
+            continue
+        title = item.get("title")
+        title = title if isinstance(title, str) and title else "download"
+        results.append(
+            {
+                "url": url,
+                "title": title,
+                "filename": f"{dl.safe_name(title)}{path.suffix}",
+                # Preserve the stored source key used by saved_items; all I/O revalidates it.
+                "path": item["path"],
+                "mime": dl.MIME_TYPES[path.suffix[1:]],
+                "workdir": item["workdir"],
+            }
+        )
+        restored_urls.add(url)
+
+    for url, state in item_state.items():
+        status = state.get("status")
+        if status == dl.STATUS_PROCESSING or (status == dl.STATUS_COMPLETED and url not in restored_urls):
+            item_state[url] = {**state, "status": dl.STATUS_PENDING, "options": None}
+
     saved_items = data.get("saved_items") if isinstance(data.get("saved_items"), dict) else {}
     return {"queue": queue, "item_state": item_state, "results": results, "saved_items": saved_items}
 

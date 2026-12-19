@@ -1,4 +1,8 @@
-# Locked dark theme for StreamTune. Custom layout CSS in src/main.py uses the same palette.
+# Do not expose the local, unauthenticated app to the network.
+[server]
+address = "127.0.0.1"
+
+# Dark theme. Custom layout CSS in src/styles.css uses the same palette.
 [theme]
 base = "dark"
 primaryColor = "#5346d4"

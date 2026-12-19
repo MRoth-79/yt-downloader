@@ -120,6 +120,20 @@ def remove_from_queue(url: str):
     discard_result(url)
 
 
+def read_result_path(item: dict) -> Path:
+    """Recheck containment before serving or copying a result."""
+    path = dl.result_path(item.get("path"), item.get("workdir"))
+    if path is None:
+        raise FileNotFoundError(
+            "A converted file is no longer available. Reopen StreamTune to restore the queue."
+        )
+    return path
+
+
+def result_entries(items: list[dict]) -> list[tuple[str, Path]]:
+    return [(item["filename"], read_result_path(item)) for item in items]
+
+
 def save_results_to_folder():
     try:
         key = dl.clean_folder_name(st.session_state.save_folder_name)
@@ -132,10 +146,7 @@ def save_results_to_folder():
         st.toast("Every finished file is already in this folder.", icon=":material/info:")
         return
     try:
-        target = dl.save_to_folder(
-            [(item["filename"], Path(item["path"])) for item in new_items],
-            key,
-        )
+        target = dl.save_to_folder(result_entries(new_items), key)
     except (ValueError, OSError) as exc:
         st.toast(f"Could not save the files: {exc}", icon=":material/error:")
         return
@@ -460,10 +471,9 @@ if st.session_state.results:
             st.caption(f"Saved to {st.session_state.last_saved_dir}")
     # The data callable runs only when the user clicks, so files are not read on every rerun.
     for item in st.session_state.results:
-        path = Path(item["path"])
         st.download_button(
             label=f"Download {item['filename']}",
-            data=lambda p=path: p.read_bytes(),
+            data=lambda result=item: read_result_path(result).read_bytes(),
             file_name=item["filename"],
             mime=item["mime"],
             key=f"saved_dl_{app_state.digest(item['url'])}",
@@ -475,10 +485,10 @@ if st.session_state.results:
 
 if len(st.session_state.results) > 1:
     st.space("small")
-    entries = [(item["filename"], Path(item["path"])) for item in st.session_state.results]
+    results = st.session_state.results
     st.download_button(
-        label=f"Download all as ZIP ({len(entries)} files)",
-        data=lambda e=entries: dl.zip_bytes(e),
+        label=f"Download all as ZIP ({len(results)} files)",
+        data=lambda items=results: dl.zip_bytes(result_entries(items)),
         file_name="streamtune_downloads.zip",
         mime="application/zip",
         icon=":material/folder_zip:",
