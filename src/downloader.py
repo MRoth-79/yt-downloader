@@ -24,6 +24,8 @@ import static_ffmpeg
 import yt_dlp
 from yt_dlp.utils import sanitize_filename
 
+import limits
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 COOKIES_FILE = PROJECT_ROOT / "cookies.txt"
 WORK_DIR = Path(tempfile.gettempdir()) / "streamtune"
@@ -259,11 +261,13 @@ def download(
     fmt: str,
     quality: str,
     on_progress: ProgressCallback | None = None,
+    *,
+    budget: limits.ConversionBudget | None = None,
 ) -> Download:
     """Download ``url`` and convert it to ``fmt``. Safe to call from worker threads."""
     workdir = make_workdir()
     try:
-        return _download_into(url, fmt, quality, workdir, on_progress)
+        return _download_into(url, fmt, quality, workdir, on_progress, budget or limits.ConversionBudget({}))
     except BaseException:
         shutil.rmtree(workdir, ignore_errors=True)
         raise
@@ -275,6 +279,7 @@ def _download_into(
     quality: str,
     workdir: Path,
     on_progress: ProgressCallback | None,
+    budget: limits.ConversionBudget,
 ) -> Download:
     is_mp3 = fmt == FORMAT_MP3
     ext = "mp3" if is_mp3 else "mp4"
@@ -284,7 +289,9 @@ def _download_into(
         {
             "outtmpl": str(workdir / "item.%(ext)s"),
             "format": format_selector(fmt, quality),
-            "progress_hooks": [_download_hook(on_progress)],
+            "max_filesize": limits.MAX_ITEM_BYTES,
+            "match_filter": _conversion_filter(url, budget),
+            "progress_hooks": [_download_hook(on_progress, url, budget)],
             "postprocessor_hooks": [_postprocess_hook(on_progress)],
         }
     )
@@ -301,6 +308,7 @@ def _download_into(
     output = workdir / f"item.{ext}"
     if not output.is_file():
         raise FileNotFoundError("No output file was produced by yt-dlp.")
+    budget.record_output(url, output.stat().st_size)
 
     title = info.get("title") or "download"
     return Download(
@@ -325,14 +333,29 @@ def _base_options() -> dict:
     return options
 
 
-def _download_hook(on_progress: ProgressCallback | None):
+def _conversion_filter(url: str, budget: limits.ConversionBudget):
+    def check(info: dict, *, incomplete: bool = False) -> None:
+        budget.check_duration(url, info.get("duration"), required=not incomplete)
+        if not incomplete:
+            sizes = [part.get("filesize") for part in (info.get("requested_formats") or [info])]
+            known_bytes = sum(size for size in sizes if type(size) is int and size > 0)
+            budget.check_source_estimate(url, known_bytes)
+
+    return check
+
+
+def _download_hook(on_progress: ProgressCallback | None, url: str, budget: limits.ConversionBudget):
     def hook(data: dict) -> None:
+        status = data.get("status")
+        downloaded = (
+            data.get("downloaded_bytes") or (data.get("total_bytes") if status == "finished" else 0) or 0
+        )
+        if status in ("downloading", "finished") and isinstance(downloaded, int) and downloaded > 0:
+            budget.record_part(url, str(data.get("filename") or "media"), downloaded)
         if on_progress is None:
             return
-        status = data.get("status")
         if status == "downloading":
             total = data.get("total_bytes") or data.get("total_bytes_estimate") or 0
-            downloaded = data.get("downloaded_bytes") or 0
             if total > 0:
                 fraction = min(max(downloaded / total, 0.0), 1.0)
                 on_progress(fraction, f"Downloading… {int(fraction * 100)}%")
@@ -395,17 +418,28 @@ def build_zip(entries: list[tuple[str, Path]]) -> Path:
     fd, name = tempfile.mkstemp(prefix="streamtune_", suffix=".zip", dir=WORK_DIR)
     os.close(fd)
     arcnames = unique_names([arcname for arcname, _ in entries])
-    with zipfile.ZipFile(name, "w", zipfile.ZIP_STORED) as archive:
-        for arcname, (_, path) in zip(arcnames, entries, strict=True):
-            archive.write(path, arcname=arcname)
+    try:
+        with zipfile.ZipFile(name, "w", zipfile.ZIP_STORED) as archive:
+            for arcname, (_, path) in zip(arcnames, entries, strict=True):
+                archive.write(path, arcname=arcname)
+    except BaseException:
+        remove_file(name)
+        raise
     return Path(name)
 
 
 def zip_bytes(entries: list[tuple[str, Path]]) -> bytes:
-    """Build the ZIP in a temporary file, read it into memory, and delete the temporary file."""
+    """Build and serve an archive only within the browser-export memory budget."""
+    limits.check_zip_size(entries)
     path = build_zip(entries)
     try:
-        return path.read_bytes()
+        if path.stat().st_size > limits.MAX_ZIP_BYTES:
+            raise limits.LimitError(limits.zip_limit_message())
+        with path.open("rb") as archive:
+            payload = archive.read(limits.MAX_ZIP_BYTES + 1)
+        if len(payload) > limits.MAX_ZIP_BYTES:
+            raise limits.LimitError(limits.zip_limit_message())
+        return payload
     finally:
         remove_file(path)
 
@@ -568,6 +602,8 @@ def save_state(data: dict) -> None:
 # ----------------------------------------------------------------------
 def explain_error(exc: BaseException) -> tuple[str, str]:
     """Return ``(friendly message, cleaned technical detail)`` for an exception."""
+    if isinstance(exc, limits.LimitError):
+        return str(exc), ""
     detail = _ANSI_RE.sub("", str(exc)).strip()
     detail = _ERROR_PREFIX_RE.sub("", detail)
     lowered = detail.lower()

@@ -5,6 +5,7 @@ import streamlit as st
 from yt_dlp.version import __version__ as YTDLP_VERSION
 
 import downloader as dl
+import limits
 import state as app_state
 import ui
 
@@ -212,7 +213,9 @@ def render_queue(slot, fmt: str, quality: str, show_actions: bool):
     )
 
 
-def run_conversions(urls: list[str], fmt: str, quality: str, queue_slot) -> int:
+def run_conversions(
+    urls: list[str], fmt: str, quality: str, queue_slot, budget: limits.ConversionBudget
+) -> int:
     """Convert ``urls`` in parallel and show per-item progress. Returns the number of successes."""
     progress: dict[str, tuple[float | None, str]] = {}
 
@@ -227,7 +230,7 @@ def run_conversions(urls: list[str], fmt: str, quality: str, queue_slot) -> int:
         for url in urls:
             state = st.session_state.item_state[url]
             state.update(status=STATUS_PROCESSING, error="", detail="")
-            futures[url] = pool.submit(dl.download, url, fmt, quality, writer(url))
+            futures[url] = pool.submit(dl.download, url, fmt, quality, writer(url), budget=budget)
 
         slots = {url: st.empty() for url in urls}
         render_queue(queue_slot, fmt, quality, show_actions=False)
@@ -443,9 +446,15 @@ if st.button(
     if not pending:
         st.info("Everything in the queue is already converted with these settings.")
     else:
-        successes = run_conversions(pending, format_type, quality, queue_slot)
-        if successes:
-            st.balloons()
+        durations = {url: st.session_state.item_state[url].get("duration") for url in pending}
+        try:
+            budget = limits.prepare_conversion(dl.WORK_DIR, durations)
+        except limits.LimitError as exc:
+            st.warning(str(exc), icon=":material/warning:")
+        else:
+            successes = run_conversions(pending, format_type, quality, queue_slot, budget)
+            if successes:
+                st.balloons()
 
 # Final queue render (with Remove buttons). Replaces the progress view if conversion ran.
 render_queue(queue_slot, format_type, quality, show_actions=True)
@@ -486,17 +495,24 @@ if st.session_state.results:
 if len(st.session_state.results) > 1:
     st.space("small")
     results = st.session_state.results
-    st.download_button(
-        label=f"Download all as ZIP ({len(results)} files)",
-        data=lambda items=results: dl.zip_bytes(result_entries(items)),
-        file_name="streamtune_downloads.zip",
-        mime="application/zip",
-        icon=":material/folder_zip:",
-        type="primary",
-        width="stretch",
-        key="zip_download",
-        on_click="ignore",
-    )
+    try:
+        limits.check_zip_size(result_entries(results))
+    except limits.LimitError as exc:
+        st.warning(str(exc), icon=":material/warning:")
+    except OSError:
+        st.warning("A converted file is missing. Reopen StreamTune before creating a ZIP.")
+    else:
+        st.download_button(
+            label=f"Download all as ZIP ({len(results)} files)",
+            data=lambda items=results: dl.zip_bytes(result_entries(items)),
+            file_name="streamtune_downloads.zip",
+            mime="application/zip",
+            icon=":material/folder_zip:",
+            type="primary",
+            width="stretch",
+            key="zip_download",
+            on_click="ignore",
+        )
 
 st.space("small")
 with st.expander("Maintenance"):
