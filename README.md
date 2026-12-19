@@ -18,6 +18,13 @@ Local Streamlit app to convert authorized media sources to MP3 or MP4.
 - The queue and finished downloads are kept after a page refresh or an app restart. Leftover download folders older than 24 hours are deleted automatically.
 - Paste a playlist link to queue each of its videos (up to 200 per link). Each video gets its own progress bar and can be retried on its own. Videos already in the queue are skipped. A video link that also points into a playlist adds only that video.
 
+## Conversion and ZIP limits
+
+- Each item must have a known duration and be at most 2 hours. The combined duration of the items being converted cannot exceed 12 hours per batch.
+- An item is limited to 512 MiB of reported download data or converted output, and a batch to 2 GiB. Some media sources only report their size late, so the app may stop an oversized item after it starts. These checks are not a hard quota on temporary disk usage.
+- Before conversion, StreamTune checks the free space on the temporary drive. It budgets for input and conversion output, plus a 1 GiB reserve. If the check fails, free space or convert a smaller batch.
+- The browser ZIP export is capped at 128 MiB. For larger sets, download individual files or use **Save all to folder**.
+
 ## Requirements
 
 - Windows, macOS, or Linux
@@ -65,6 +72,7 @@ python -m pytest --cov=src --cov-report=term-missing
 | --- | --- |
 | `run.py` | Installs dependencies and launches the app |
 | `src/main.py` | Streamlit app wiring and conversion run logic |
+| `src/limits.py` | Duration, size, and free-space checks |
 | `src/state.py` | Session defaults, restore after refresh or restart, and saving (no Streamlit dependency) |
 | `src/ui.py` | Queue card HTML helpers and the queue view |
 | `src/downloader.py` | Download, conversion, file, and error helpers (no Streamlit dependency) |
