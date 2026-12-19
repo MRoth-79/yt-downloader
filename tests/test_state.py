@@ -71,7 +71,7 @@ def test_restore_session_turns_processing_items_back_into_pending():
     restored = state.restore_session(data)
 
     assert restored["item_state"]["https://a"]["status"] == dl.STATUS_PENDING
-    assert restored["item_state"]["https://b"]["status"] == dl.STATUS_COMPLETED
+    assert restored["item_state"]["https://b"]["status"] == dl.STATUS_PENDING
     assert data["item_state"]["https://a"]["status"] == dl.STATUS_PROCESSING
 
 
@@ -87,24 +87,60 @@ def test_restore_session_drops_duplicates_and_malformed_entries():
     assert list(restored["item_state"]) == ["https://a"]
 
 
-def test_restore_session_keeps_only_results_whose_files_exist(tmp_path):
-    kept = tmp_path / "kept.mp3"
-    kept.write_bytes(b"x")
+def test_restore_session_keeps_only_owned_results_and_resets_missing_items(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    job = work / "job_valid"
+    job.mkdir(parents=True)
+    kept = job / "item.mp3"
+    kept.write_bytes(b"valid")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    other = outside / "item.mp3"
+    other.write_bytes(b"unrelated")
+    monkeypatch.setattr(dl, "WORK_DIR", work)
+    urls = ["https://keep", "https://gone", "https://outside", "https://mismatched"]
     data = {
+        "queue": urls,
+        "item_state": {url: {**_item(dl.STATUS_COMPLETED), "options": ["MP3", "192"]} for url in urls},
         "results": [
-            {"url": "https://a", "path": str(kept)},
-            {"url": "https://b", "path": str(tmp_path / "gone.mp3")},
+            {
+                "url": urls[0],
+                "path": str(kept),
+                "workdir": str(job),
+                "title": "Track",
+                "filename": "untrusted",
+            },
+            {"url": urls[1], "path": str(job / "item.mp4"), "workdir": str(job)},
+            {"url": urls[2], "path": str(other), "workdir": str(outside)},
+            {"url": urls[3], "path": str(kept), "workdir": str(work / "job_wrong")},
+            {"url": urls[0], "path": str(kept), "workdir": str(job)},
             "not a dict",
-        ]
+        ],
     }
 
-    assert state.restore_session(data)["results"] == [{"url": "https://a", "path": str(kept)}]
+    restored = state.restore_session(data)
+    assert restored["results"] == [
+        {
+            "url": urls[0],
+            "path": str(kept),
+            "workdir": str(job),
+            "title": "Track",
+            "filename": "Track.mp3",
+            "mime": "audio/mpeg",
+        }
+    ]
+    assert not dl.needs_conversion(restored["item_state"][urls[0]], "MP3", "192")
+    for url in urls[1:]:
+        assert restored["item_state"][url]["status"] == dl.STATUS_PENDING
+        assert dl.needs_conversion(restored["item_state"][url], "MP3", "192")
+    assert outside.is_dir() and other.read_bytes() == b"unrelated"
 
 
 def test_restore_session_handles_empty_or_wrongly_typed_data():
     expected = {"queue": [], "item_state": {}, "results": [], "saved_items": {}}
     assert state.restore_session({}) == expected
     assert state.restore_session({"item_state": [], "saved_items": "x", "queue": None}) == expected
+    assert state.restore_session({"queue": 123, "results": 456}) == expected
 
 
 # ----------------------------------------------------------------------
