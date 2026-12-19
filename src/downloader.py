@@ -451,8 +451,55 @@ def save_to_folder(
     return target
 
 
+def _work_root() -> Path | None:
+    """Resolve the system temp parent, but do not follow a redirected StreamTune directory."""
+    try:
+        root = WORK_DIR.parent.resolve(strict=True) / WORK_DIR.name
+        if WORK_DIR.resolve(strict=True) == root and root.is_dir():
+            return root
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return None
+
+
+def _owned_job_dir(path: str | Path) -> Path | None:
+    """Return a real, direct job directory under the StreamTune work root."""
+    try:
+        root = _work_root()
+        job = Path(path)
+        if root is None or job.parent not in (WORK_DIR, root) or not job.name.startswith("job_"):
+            return None
+        expected = root / job.name
+        if job.resolve(strict=True) == expected and expected.is_dir():
+            return expected
+    except (OSError, RuntimeError, ValueError, TypeError):
+        pass
+    return None
+
+
+def result_path(path: object, workdir: object) -> Path | None:
+    """Return a persisted media path only if it is an expected file of its recorded job."""
+    if not isinstance(path, str) or not isinstance(workdir, str):
+        return None
+    try:
+        job = _owned_job_dir(workdir)
+        media = Path(path)
+        if job is None or media.parent not in (Path(workdir), job):
+            return None
+        if media.name not in ("item.mp3", "item.mp4"):
+            return None
+        expected = job / media.name
+        if media.resolve(strict=True) == expected and expected.is_file():
+            return expected
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return None
+
+
 def discard_workdir(path: str | Path) -> None:
-    shutil.rmtree(path, ignore_errors=True)
+    job = _owned_job_dir(path)
+    if job is not None:
+        shutil.rmtree(job, ignore_errors=True)
 
 
 def remove_file(path: str | Path) -> None:
@@ -464,14 +511,16 @@ def remove_file(path: str | Path) -> None:
 
 def cleanup_old_jobs(max_age_hours: float = JOB_MAX_AGE_HOURS) -> int:
     """Delete ``job_*`` folders in WORK_DIR older than ``max_age_hours``. Returns how many were removed."""
-    if not WORK_DIR.is_dir():
+    root = _work_root()
+    if root is None:
         return 0
     cutoff = time.time() - max_age_hours * 3600
     removed = 0
-    for path in WORK_DIR.glob("job_*"):
+    for path in root.glob("job_*"):
         try:
-            if path.is_dir() and path.stat().st_mtime < cutoff:
-                shutil.rmtree(path, ignore_errors=True)
+            job = _owned_job_dir(path)
+            if job is not None and job.stat().st_mtime < cutoff:
+                shutil.rmtree(job)
                 removed += 1
         except OSError:
             continue
@@ -483,21 +532,35 @@ def cleanup_old_jobs(max_age_hours: float = JOB_MAX_AGE_HOURS) -> int:
 # ----------------------------------------------------------------------
 def load_state() -> dict:
     try:
-        data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        root = _work_root()
+        if root is None:
+            return {}
+        state_file = root / STATE_FILE.name
+        if STATE_FILE.resolve(strict=True) != state_file or not state_file.is_file():
+            return {}
+        data = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, RuntimeError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
 
 
 def save_state(data: dict) -> None:
     """Write the session state atomically. Failing to save is not fatal, so errors are ignored."""
+    temp = None
     try:
         WORK_DIR.mkdir(parents=True, exist_ok=True)
-        temp = STATE_FILE.with_suffix(".tmp")
-        temp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        os.replace(temp, STATE_FILE)
+        root = _work_root()
+        if root is None:
+            return
+        with tempfile.NamedTemporaryFile(mode="w", dir=root, encoding="utf-8", delete=False) as file:
+            temp = Path(file.name)
+            json.dump(data, file, ensure_ascii=False)
+        os.replace(temp, root / STATE_FILE.name)
     except OSError:
         pass
+    finally:
+        if temp is not None:
+            remove_file(temp)
 
 
 # ----------------------------------------------------------------------
