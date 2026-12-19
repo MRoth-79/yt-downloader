@@ -13,17 +13,25 @@ Local Streamlit app to convert authorized media sources to MP3 or MP4.
 - Items convert two at a time. Each item shows its own progress bar and final status.
 - Failed items can be retried. Completed items are not converted again unless you change the format or quality.
 - Download each file, or all files as one ZIP.
-- Save all finished files into a folder you name. Folders are created in `Downloads\StreamTune` (existing files are never overwritten).
+- Save one finished file, the checked files, or all finished files directly into a shared destination on this computer.
 - Update yt-dlp from the Maintenance panel when sites change and downloads start failing. The update runs in the background and shows its result when it finishes. It installs into the Python environment StreamTune runs in (usually `.venv`), stays within the version range in `requirements.txt`, and takes effect after you restart StreamTune.
 - The queue and finished downloads are kept after a page refresh or an app restart. Leftover download folders older than 24 hours are deleted automatically.
 - Paste a playlist link to queue each of its videos (up to 200 per link). Each video gets its own progress bar and can be retried on its own. Videos already in the queue are skipped. A video link that also points into a playlist adds only that video.
+
+## Choose where finished files go
+
+Under **Downloads**, enter a full **Destination folder** path (for example `D:\Music`). Leave **Optional subfolder** blank to save directly there, or enter one folder name. Check **Final destination** before saving. Nothing is created just by previewing a path.
+
+Use **Save [filename] to folder** for one result, check files and use **Save selected**, or use **Save all completed**. These actions copy files to the same destination. **Download ... in browser** and ZIP are separate: the browser chooses where those downloads go. StreamTune never overwrites an existing file; it adds a suffix if needed and shows the actual names under **Save details**.
+
+Choose **Use as default** to remember the base folder for later sessions. The first-run default is `Downloads\StreamTune` under your home folder. Recent successful destinations and the default are stored in `~/.streamtune/settings.json`. A one-time save does not replace your default. A disconnected or unwritable drive produces an error instead of saving somewhere else. Copies are kept when you remove an item from the queue or StreamTune cleans old conversions.
 
 ## Conversion and ZIP limits
 
 - Each item must have a known duration and be at most 2 hours. The combined duration of the items being converted cannot exceed 12 hours per batch.
 - An item is limited to 512 MiB of reported download data or converted output, and a batch to 2 GiB. Some media sources only report their size late, so the app may stop an oversized item after it starts. These checks are not a hard quota on temporary disk usage.
 - Before conversion, StreamTune checks the free space on the temporary drive. It budgets for input and conversion output, plus a 1 GiB reserve. If the check fails, free space or convert a smaller batch.
-- The browser ZIP export is capped at 128 MiB. For larger sets, download individual files or use **Save all to folder**.
+- The browser ZIP export is capped at 128 MiB. For larger sets, download individual files or use **Save all completed**.
 
 ## Requirements
 
