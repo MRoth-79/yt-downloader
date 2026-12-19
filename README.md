@@ -21,7 +21,7 @@ Local Streamlit app to convert authorized media sources to MP3 or MP4.
 ## Requirements
 
 - Windows, macOS, or Linux
-- Python 3.10 or newer
+- Python 3.11 or newer
 - Internet access on first run (FFmpeg is downloaded automatically when it is not installed)
 
 ## Run
@@ -35,7 +35,8 @@ cd yt-downloader
 python run.py
 ```
 
-`run.py` installs or updates everything in `requirements.txt` and then starts the app.
+`run.py` checks and installs the dependencies in `requirements.txt`, then starts the app.
+StreamTune listens on `127.0.0.1` by default for use on this computer only. It does not provide sign-in; do not expose it to the network.
 
 After code updates: hard refresh the browser (`Ctrl+F5`) or restart the app.
 
